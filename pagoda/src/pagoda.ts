@@ -7,16 +7,33 @@ interface Voxel {
   color: THREE.ColorRepresentation;
 }
 
-const colors = {
-  stone: 0x6c757d,
-  stoneLight: 0x8d99ae,
-  wall: 0xf1e9d2,
-  wood: 0xb23a48,
-  woodDark: 0x7a2530,
-  roof: 0x2b3a67,
-  roofLight: 0x3d5a80,
-  gold: 0xffd166,
+const palette = {
+  stone: [0x6b7280, 0x7c8794, 0x8b95a5],
+  wall: [0xf3e9d2],
+  wood: [0xa93226],
+  woodDark: [0x5d1f1a],
+  roof: [0x263c5a],
+  roofEdge: [0x3f5f87],
+  gold: [0xffd166, 0xf4b942],
+  window: [0x152238],
 } as const;
+
+type Colors = readonly THREE.ColorRepresentation[];
+
+function variant(values: Colors, x: number, y: number, z: number): THREE.ColorRepresentation {
+  const index = Math.abs(x * 31 + y * 17 + z * 13) % values.length;
+  return values[index];
+}
+
+function addVoxel(
+  voxels: Voxel[],
+  x: number,
+  y: number,
+  z: number,
+  color: THREE.ColorRepresentation,
+): void {
+  voxels.push({ x, y, z, color });
+}
 
 function addBox(
   voxels: Voxel[],
@@ -26,12 +43,12 @@ function addBox(
   y1: number,
   z0: number,
   z1: number,
-  color: THREE.ColorRepresentation,
+  colors: Colors,
 ): void {
   for (let x = x0; x <= x1; x++) {
     for (let y = y0; y <= y1; y++) {
       for (let z = z0; z <= z1; z++) {
-        voxels.push({ x, y, z, color });
+        addVoxel(voxels, x, y, z, variant(colors, x, y, z));
       }
     }
   }
@@ -45,52 +62,42 @@ function addStory(
   roofHalf: number,
   roofHeight: number,
 ): number {
-  addBox(voxels, -half, half, floorY, floorY, -half, half, colors.woodDark);
+  addBox(voxels, -half - 1, half + 1, floorY, floorY, -half - 1, half + 1, palette.woodDark);
 
   for (let y = floorY + 1; y <= floorY + bodyHeight; y++) {
     for (let x = -half; x <= half; x++) {
       for (let z = -half; z <= half; z++) {
-        if (Math.abs(x) !== half && Math.abs(z) !== half) continue;
+        const sideX = Math.abs(x) === half;
+        const sideZ = Math.abs(z) === half;
+        if (!sideX && !sideZ) continue;
 
-        const corner = Math.abs(x) === half && Math.abs(z) === half;
-        const beam = y === floorY + 1 || y === floorY + bodyHeight;
-        let color: THREE.ColorRepresentation = colors.wall;
-        if (corner || beam) color = colors.wood;
+        const corner = sideX && sideZ;
+        const beam = y === floorY + bodyHeight;
+        let color: THREE.ColorRepresentation = corner || beam ? palette.wood[0] : palette.wall[0];
 
-        const door = z === half && Math.abs(x) <= 1 && y < floorY + bodyHeight;
-        if (door) {
-          if (Math.abs(x) === 1 || y === floorY + 1) {
-            color = colors.woodDark;
-          } else {
-            continue;
-          }
+        const windowRow = y > floorY + 1 && y < floorY + bodyHeight;
+        const frontDoor = sideZ && z === half && Math.abs(x) <= 1;
+        const sideWindow = (sideX && z === 0) || (sideZ && z === -half && x === 0);
+        if (windowRow && frontDoor) {
+          color = Math.abs(x) === 1 ? palette.woodDark[0] : palette.window[0];
+        } else if (windowRow && sideWindow) {
+          color = palette.window[0];
         }
 
-        voxels.push({ x, y, z, color });
+        addVoxel(voxels, x, y, z, color);
       }
     }
   }
 
   const roofY = floorY + bodyHeight + 1;
   for (let layer = 0; layer < roofHeight; layer++) {
-    const h = roofHalf - layer;
+    const h = Math.max(1, roofHalf - Math.round((layer * roofHalf) / roofHeight));
     const y = roofY + layer;
     for (let x = -h; x <= h; x++) {
       for (let z = -h; z <= h; z++) {
         const edge = Math.abs(x) === h || Math.abs(z) === h;
-        const color = edge ? colors.roofLight : colors.roof;
-        voxels.push({ x, y, z, color });
+        addVoxel(voxels, x, y, z, edge ? palette.roofEdge[0] : palette.roof[0]);
       }
-    }
-  }
-
-  const eaveY = roofY + 1;
-  const eave = roofHalf + 1;
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      voxels.push({ x: sx * eave, y: eaveY, z: sz * eave, color: colors.roofLight });
-      voxels.push({ x: sx * eave, y: roofY, z: sz * roofHalf, color: colors.roofLight });
-      voxels.push({ x: sx * roofHalf, y: roofY, z: sz * eave, color: colors.roofLight });
     }
   }
 
@@ -100,23 +107,23 @@ function addStory(
 export function createPagoda(): THREE.InstancedMesh {
   const voxels: Voxel[] = [];
 
-  addBox(voxels, -7, 7, 0, 1, -7, 7, colors.stone);
-  addBox(voxels, -6, 6, 2, 2, -6, 6, colors.stoneLight);
-  addBox(voxels, -2, 2, 0, 0, 8, 10, colors.stone);
-  addBox(voxels, -2, 2, 0, 1, 8, 8, colors.stoneLight);
+  addBox(voxels, -9, 9, 0, 1, -9, 9, palette.stone);
+  addBox(voxels, -8, 8, 2, 2, -8, 8, palette.stone);
+  addBox(voxels, -4, 4, 0, 0, 10, 12, palette.stone);
+  addBox(voxels, -4, 4, 0, 1, 10, 10, palette.stone);
+  addBox(voxels, -4, 4, 0, 2, 9, 9, palette.stone);
 
   let nextY = 3;
-  nextY = addStory(voxels, nextY, 4, 4, 6, 3);
-  nextY = addStory(voxels, nextY, 3, 3, 5, 3);
-  nextY = addStory(voxels, nextY, 2, 3, 4, 3);
+  nextY = addStory(voxels, nextY, 5, 5, 8, 5);
+  nextY = addStory(voxels, nextY, 4, 4, 7, 5);
+  nextY = addStory(voxels, nextY, 3, 4, 6, 4);
 
-  addBox(voxels, -1, 1, nextY, nextY, -1, 1, colors.gold);
-  voxels.push({ x: 0, y: nextY + 1, z: 0, color: colors.gold });
-  voxels.push({ x: 0, y: nextY + 2, z: 0, color: colors.gold });
-  voxels.push({ x: 0, y: nextY + 3, z: 0, color: colors.gold });
+  addBox(voxels, -1, 1, nextY, nextY, -1, 1, palette.gold);
+  addVoxel(voxels, 0, nextY + 1, 0, palette.gold[0]);
+  addVoxel(voxels, 0, nextY + 2, 0, palette.gold[1]);
 
   const geometry = new THREE.BoxGeometry(1, 1, 1);
-  const material = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 });
+  const material = new THREE.MeshLambertMaterial();
   const mesh = new THREE.InstancedMesh(geometry, material, voxels.length);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
@@ -132,6 +139,7 @@ export function createPagoda(): THREE.InstancedMesh {
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
+  mesh.computeBoundingBox();
   mesh.computeBoundingSphere();
 
   return mesh;
